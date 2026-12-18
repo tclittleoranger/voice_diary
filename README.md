@@ -70,7 +70,6 @@ voice_diary/
 在项目根目录打开 PowerShell：
 
 ```powershell
-cd D:\workspace\voice_diary
 python -m pip install -r requirements.txt
 ```
 
