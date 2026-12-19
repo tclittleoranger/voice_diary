@@ -70,7 +70,7 @@ TRANSLATIONS = {
         "view_count": "{date} · 共 {count} 条",
         "view_read_failed_date": "{date} · 读取失败",
         "view_hint": (
-            "点击日历上的日期，下面会显示当天的全部日记。\n"
+            "点击日历上的日期，右侧会显示当天的全部日记。\n"
             "同一天的多条记录按创建时间从早到晚排列。"
         ),
         "view_empty": "这一天还没有日记",
@@ -233,7 +233,7 @@ TRANSLATIONS = {
         "view_count": "{date} · Entries: {count}",
         "view_read_failed_date": "{date} · failed to load",
         "view_hint": (
-            "Click a date on the calendar; all entries for that day appear below.\n"
+            "Click a date on the calendar; all entries for that day appear on the right.\n"
             "Entries are sorted from earliest to latest."
         ),
         "view_empty": "No entries for this day",

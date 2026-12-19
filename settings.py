@@ -1,6 +1,7 @@
 """应用设置的读取、保存，以及数据目录迁移。"""
 
 import json
+import locale
 import os
 import shutil
 import sys
@@ -31,11 +32,38 @@ class DataMigrationError(Exception):
         self.params = params
 
 
+def detect_system_language() -> str:
+    """首次启动时按系统界面语言选择支持的界面语言。"""
+    code = ""
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+
+            language_id = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+            code = locale.windows_locale.get(language_id, "")
+        except Exception:
+            code = ""
+    if not code:
+        try:
+            code = locale.getlocale()[0] or ""
+        except Exception:
+            code = ""
+    if not code:
+        code = os.environ.get("LC_ALL") or os.environ.get("LANG") or ""
+
+    normalized = str(code).lower().replace("-", "_")
+    if normalized.startswith("zh"):
+        return "zh_CN"
+    if normalized:
+        return "en"
+    return DEFAULT_LANGUAGE
+
+
 def default_settings() -> dict:
     return {
         "data_dir": str((BASE_DIR / "data").resolve()),
         "default_media_action": DEFAULT_MEDIA_ACTION,
-        "language": DEFAULT_LANGUAGE,
+        "language": detect_system_language(),
     }
 
 

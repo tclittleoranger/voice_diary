@@ -114,20 +114,22 @@ class MultiDiaryApp(tk.Tk):
             app_settings = {
                 "data_dir": str(db.DATA_DIR),
                 "default_media_action": settings.DEFAULT_MEDIA_ACTION,
-                "language": settings.DEFAULT_LANGUAGE,
+                "language": settings.detect_system_language(),
             }
         self.settings = {
             "data_dir": app_settings.get("data_dir", str(db.DATA_DIR)),
             "default_media_action": app_settings.get(
                 "default_media_action", settings.DEFAULT_MEDIA_ACTION
             ),
-            "language": app_settings.get("language", settings.DEFAULT_LANGUAGE),
+            "language": app_settings.get(
+                "language", settings.detect_system_language()
+            ),
         }
 
         super().__init__()
         self.title(self.tr("app_title"))
-        self.geometry("840x680")
-        self.minsize(780, 600)
+        self.geometry("1000x700")
+        self.minsize(900, 640)
         self.configure(bg=PAPER)
 
         self._setup_styles()
@@ -664,13 +666,6 @@ class HomePage(ttk.Frame):
 
         ttk.Button(
             center,
-            text=self.app.tr("btn_search"),
-            style="GhostBig.TButton",
-            command=self.app.show_search_page,
-        ).pack(fill="x", pady=(0, 8))
-
-        ttk.Button(
-            center,
             text=self.app.tr("btn_settings"),
             style="GhostBig.TButton",
             command=self.app.show_settings_page,
@@ -1081,11 +1076,29 @@ class ViewPage(ttk.Frame):
         )
         self.title_label.pack(anchor="w", pady=(12, 18))
 
-        top = ttk.Frame(self)
-        top.pack(fill="x", pady=(0, 18))
+        main = ttk.Frame(self)
+        main.pack(fill="both", expand=True)
+        main.columnconfigure(0, weight=0, minsize=292)
+        main.columnconfigure(1, weight=1)
+        main.rowconfigure(0, weight=1)
+
+        left = ttk.Frame(main)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 28))
+        left.columnconfigure(0, weight=1)
+
+        right = ttk.Frame(main)
+        right.grid(row=0, column=1, sticky="nsew")
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(1, weight=1)
+
+        ttk.Label(
+            left,
+            text=self.app.tr("view_select_hint"),
+            style="Field.TLabel",
+        ).grid(row=0, column=0, sticky="w")
 
         calendar_card = tk.Frame(
-            top,
+            left,
             bg=CARD,
             highlightthickness=1,
             highlightbackground=BORDER,
@@ -1093,7 +1106,7 @@ class ViewPage(ttk.Frame):
             padx=4,
             pady=4,
         )
-        calendar_card.pack(side="left")
+        calendar_card.grid(row=1, column=0, sticky="w", pady=(8, 0))
 
         self.calendar = Calendar(
             calendar_card,
@@ -1108,32 +1121,19 @@ class ViewPage(ttk.Frame):
         self.calendar.selection_set(self.selected_date)
         self.calendar.bind("<<CalendarSelected>>", self._on_calendar_selected)
 
-        info = ttk.Frame(top)
-        info.pack(side="left", fill="both", expand=True, padx=(26, 0), pady=(6, 0))
         ttk.Label(
-            info,
-            text=self.app.tr("view_select_hint"),
-            style="Field.TLabel",
-        ).pack(anchor="w")
-
-        self.date_title = ttk.Label(info, text="", style="Date.TLabel")
-        self.date_title.pack(anchor="w", pady=(8, 12))
-
-        ttk.Label(
-            info,
+            left,
             text=self.app.tr("view_hint"),
             style="Hint.TLabel",
             justify="left",
-            wraplength=370,
-        ).pack(anchor="w")
+            wraplength=290,
+        ).grid(row=2, column=0, sticky="w", pady=(12, 0))
 
-        bottom = ttk.Frame(self)
-        bottom.pack(fill="both", expand=True)
-        bottom.columnconfigure(0, weight=1)
-        bottom.rowconfigure(0, weight=1)
+        self.date_title = ttk.Label(right, text="", style="Date.TLabel")
+        self.date_title.grid(row=0, column=0, sticky="w", pady=(0, 12))
 
-        list_frame = ttk.Frame(bottom)
-        list_frame.grid(row=0, column=0, sticky="nsew")
+        list_frame = ttk.Frame(right)
+        list_frame.grid(row=1, column=0, sticky="nsew")
         list_frame.columnconfigure(0, weight=1)
         list_frame.rowconfigure(0, weight=1)
 
@@ -1210,36 +1210,33 @@ class ViewPage(ttk.Frame):
         )
         self.entries_text.bind("<Button-1>", self._on_media_link_click)
 
-        self._build_player(bottom)
+        self._build_player(left)
 
     def _build_player(self, parent: tk.Misc) -> None:
         self.player_frame = ttk.Frame(parent)
-        self.player_frame.grid(row=1, column=0, sticky="ew", pady=(12, 0))
+        self.player_frame.grid(row=3, column=0, sticky="ew", pady=(16, 0))
         self.player_frame.columnconfigure(0, weight=1)
 
-        top_row = ttk.Frame(self.player_frame)
-        top_row.grid(row=0, column=0, sticky="ew")
-        top_row.columnconfigure(1, weight=1)
         ttk.Label(
-            top_row,
+            self.player_frame,
             text=self.app.tr("player_title"),
             style="Field.TLabel",
         ).grid(row=0, column=0, sticky="w")
         self.audio_choice = ttk.Combobox(
-            top_row,
+            self.player_frame,
             textvariable=self._audio_choice_var,
             state="readonly",
-            width=30,
+            width=24,
             font=FONT_BODY,
         )
-        self.audio_choice.grid(row=0, column=1, sticky="ew", padx=(12, 0))
+        self.audio_choice.grid(row=1, column=0, sticky="ew", pady=(6, 10))
         self.audio_choice.bind(
             "<<ComboboxSelected>>", self._on_audio_choice_changed
         )
 
         controls = ttk.Frame(self.player_frame)
-        controls.grid(row=1, column=0, sticky="ew", pady=(10, 0))
-        controls.columnconfigure(1, weight=1)
+        controls.grid(row=2, column=0, sticky="ew")
+        controls.columnconfigure(0, weight=1)
 
         self.play_button = ttk.Button(
             controls,
@@ -1249,6 +1246,14 @@ class ViewPage(ttk.Frame):
             width=8,
         )
         self.play_button.grid(row=0, column=0, sticky="w")
+        self.speed_button = ttk.Button(
+            controls,
+            text=self._speed_label(),
+            style="Small.TButton",
+            command=self._cycle_speed,
+            width=5,
+        )
+        self.speed_button.grid(row=0, column=1, sticky="e")
 
         self.progress_scale = ttk.Scale(
             controls,
@@ -1258,7 +1263,9 @@ class ViewPage(ttk.Frame):
             style="Playback.Horizontal.TScale",
             command=self._on_scale_changed,
         )
-        self.progress_scale.grid(row=0, column=1, sticky="ew", padx=(16, 0))
+        self.progress_scale.grid(
+            row=1, column=0, columnspan=2, sticky="ew", pady=(10, 0)
+        )
         self.progress_scale.state(["disabled"])
 
         self.time_label = ttk.Label(
@@ -1266,16 +1273,9 @@ class ViewPage(ttk.Frame):
             text="00:00 / 00:00",
             style="Hint.TLabel",
         )
-        self.time_label.grid(row=0, column=2, sticky="e", padx=(14, 0))
-
-        self.speed_button = ttk.Button(
-            controls,
-            text=self._speed_label(),
-            style="Small.TButton",
-            command=self._cycle_speed,
-            width=5,
+        self.time_label.grid(
+            row=2, column=0, columnspan=2, sticky="w", pady=(6, 0)
         )
-        self.speed_button.grid(row=0, column=3, sticky="e", padx=(12, 0))
 
         self.player_frame.grid_remove()
 
