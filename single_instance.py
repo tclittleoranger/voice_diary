@@ -10,7 +10,7 @@ from i18n import TRANSLATIONS
 ERROR_ALREADY_EXISTS = 183
 SW_SHOW = 5
 SW_RESTORE = 9
-MUTEX_NAME = "Local\\VoiceDiary_SingleInstance"
+MUTEX_NAME = "Local\\MultiDiary_SingleInstance"
 
 _mutex_handle = None
 
@@ -60,7 +60,7 @@ if os.name == "nt":
 
 
 def _app_titles() -> set[str]:
-    """所有语言下的主窗口标题，例如“语音日记本”“Voice Diary”。"""
+    """所有语言下的主窗口标题，例如“多功能日记本”“MultiDiary”。"""
     titles = set()
     for table in TRANSLATIONS.values():
         title = table.get("app_title")

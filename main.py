@@ -28,12 +28,18 @@ def main() -> None:
     language = app_settings["language"]
 
     try:
-        from ui import VoiceDiaryApp
+        from ui import MultiDiaryApp
     except ModuleNotFoundError as exc:
         if exc.name in {"tkcalendar", "babel"}:
             _show_error(
                 translate(language, "missing_dependency_title"),
                 translate(language, "missing_dependency_message"),
+            )
+            return
+        if exc.name in {"av", "numpy", "sounddevice", "cffi", "PIL"}:
+            _show_error(
+                translate(language, "missing_dependency_title"),
+                translate(language, "missing_audio_dependency_message"),
             )
             return
         raise
@@ -48,7 +54,7 @@ def main() -> None:
         )
         return
 
-    app = VoiceDiaryApp(app_settings)
+    app = MultiDiaryApp(app_settings)
     app.mainloop()
 
 

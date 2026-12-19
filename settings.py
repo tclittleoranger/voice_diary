@@ -13,17 +13,17 @@ else:
 
 SETTINGS_PATH = BASE_DIR / "settings.json"
 
-DEFAULT_AUDIO_ACTION = "copy"
+DEFAULT_MEDIA_ACTION = "copy"
 DEFAULT_LANGUAGE = "zh_CN"
-AUDIO_ACTIONS = ("copy", "move")
+MEDIA_ACTIONS = ("copy", "move")
 LANGUAGES = ("zh_CN", "en")
+# 旧设置文件里的字段名，仅用于读取迁移。
+LEGACY_ACTION_KEY = "default_audio_action"
+MEDIA_FOLDERS = ("audio", "images", "videos")
 
 
 class DataMigrationError(Exception):
-    """数据目录迁移前的检查未通过。
-
-    key 是 i18n 里的提示文案键，params 用于格式化文案。
-    """
+    """数据目录迁移前的检查未通过。"""
 
     def __init__(self, key: str, **params) -> None:
         super().__init__(key)
@@ -34,7 +34,7 @@ class DataMigrationError(Exception):
 def default_settings() -> dict:
     return {
         "data_dir": str((BASE_DIR / "data").resolve()),
-        "default_audio_action": DEFAULT_AUDIO_ACTION,
+        "default_media_action": DEFAULT_MEDIA_ACTION,
         "language": DEFAULT_LANGUAGE,
     }
 
@@ -54,9 +54,11 @@ def _normalize_settings(raw: dict) -> dict:
         except OSError:
             pass
 
-    action = raw.get("default_audio_action")
-    if action in AUDIO_ACTIONS:
-        result["default_audio_action"] = action
+    action = raw.get("default_media_action")
+    if action not in MEDIA_ACTIONS:
+        action = raw.get(LEGACY_ACTION_KEY)
+    if action in MEDIA_ACTIONS:
+        result["default_media_action"] = action
 
     language = raw.get("language")
     if language in LANGUAGES:
@@ -103,7 +105,7 @@ def remove_files(paths: list[Path]) -> None:
 
 
 def migrate_data_dir(old_dir: Path, new_dir: Path) -> list[Path]:
-    """把 diary.db 和 audio/ 中的音频复制到新目录。
+    """把 diary.db 和 audio/、images/、videos/ 复制到新目录。
 
     返回本次新复制出来的文件路径，便于后续失败时清理。
     原目录不会被修改；复制失败时会清理已经复制的文件。
@@ -120,28 +122,37 @@ def migrate_data_dir(old_dir: Path, new_dir: Path) -> list[Path]:
     if new_dir.exists() and not new_dir.is_dir():
         raise DataMigrationError("data_dir_not_folder", path=new_dir)
 
-    new_dir.mkdir(parents=True, exist_ok=True)
-
     old_db = old_dir / "diary.db"
     new_db = new_dir / "diary.db"
     if new_db.exists():
         raise DataMigrationError("data_dir_has_database", path=new_dir)
 
-    old_audio = old_dir / "audio"
-    new_audio = new_dir / "audio"
-    if new_audio.exists() and not new_audio.is_dir():
-        raise DataMigrationError("data_dir_audio_not_folder", path=new_audio)
+    new_dir.mkdir(parents=True, exist_ok=True)
 
-    audio_files: list[Path] = []
-    if old_audio.is_dir():
-        audio_files = sorted(p for p in old_audio.iterdir() if p.is_file())
-
-    if new_audio.exists():
-        for source in audio_files:
-            if (new_audio / source.name).exists():
-                raise DataMigrationError(
-                    "data_dir_audio_conflict", name=source.name
-                )
+    folder_files: dict[str, list[Path]] = {}
+    for folder_name in MEDIA_FOLDERS:
+        old_folder = old_dir / folder_name
+        new_folder = new_dir / folder_name
+        if new_folder.exists() and not new_folder.is_dir():
+            raise DataMigrationError(
+                "data_dir_media_not_folder",
+                path=new_folder,
+                folder=folder_name,
+            )
+        files = (
+            sorted(p for p in old_folder.iterdir() if p.is_file())
+            if old_folder.is_dir()
+            else []
+        )
+        if new_folder.exists():
+            for source in files:
+                if (new_folder / source.name).exists():
+                    raise DataMigrationError(
+                        "data_dir_media_conflict",
+                        name=source.name,
+                        folder=folder_name,
+                    )
+        folder_files[folder_name] = files
 
     created: list[Path] = []
     try:
@@ -149,10 +160,13 @@ def migrate_data_dir(old_dir: Path, new_dir: Path) -> list[Path]:
             shutil.copy2(old_db, new_db)
             created.append(new_db)
 
-        if audio_files:
-            new_audio.mkdir(parents=True, exist_ok=True)
-            for source in audio_files:
-                target = new_audio / source.name
+        for folder_name, files in folder_files.items():
+            if not files:
+                continue
+            target_folder = new_dir / folder_name
+            target_folder.mkdir(parents=True, exist_ok=True)
+            for source in files:
+                target = target_folder / source.name
                 shutil.copy2(source, target)
                 created.append(target)
     except OSError:

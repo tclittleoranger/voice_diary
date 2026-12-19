@@ -1,6 +1,5 @@
 """图形界面：主窗口、首页、存日记页、查日记页、设置页和页面切换。"""
 
-import shutil
 import sqlite3
 import time
 import tkinter as tk
@@ -8,13 +7,15 @@ from datetime import date, datetime
 from pathlib import Path
 from tkinter import filedialog, ttk
 
+from PIL import Image, ImageOps, ImageTk
 from tkcalendar import Calendar, DateEntry
 
 import db
+import media_service
+import search
 import settings
+from audio_player import AudioPlayer
 from i18n import calendar_locale, translate
-
-AUDIO_PATTERNS = "*.mp3 *.wav *.m4a *.aac *.flac *.ogg *.wma"
 
 # 暖色纸张与墨色的视觉系统。
 PAPER = "#F4EFE6"
@@ -105,48 +106,20 @@ class StableDateEntry(DateEntry):
             pass
 
 
-def copy_audio_to_data(source: Path, date_text: str) -> str:
-    """复制音频到 data/audio，返回相对于 data 目录的路径。"""
-    audio_dir = db.AUDIO_DIR
-    audio_dir.mkdir(parents=True, exist_ok=True)
-
-    timestamp = datetime.now().strftime("%H%M%S")
-    base_name = f"{date_text}_{timestamp}_{source.stem}"
-
-    counter = 0
-    while True:
-        extra = f"_{counter}" if counter else ""
-        target = audio_dir / f"{base_name}{extra}{source.suffix}"
-        if not target.exists():
-            break
-        counter += 1
-
-    try:
-        shutil.copy2(source, target)
-    except OSError:
-        try:
-            target.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
-
-    return target.relative_to(db.DATA_DIR).as_posix()
-
-
-class VoiceDiaryApp(tk.Tk):
+class MultiDiaryApp(tk.Tk):
     """主窗口，负责在首页和功能页之间切换。"""
 
     def __init__(self, app_settings: dict | None = None) -> None:
         if app_settings is None:
             app_settings = {
                 "data_dir": str(db.DATA_DIR),
-                "default_audio_action": settings.DEFAULT_AUDIO_ACTION,
+                "default_media_action": settings.DEFAULT_MEDIA_ACTION,
                 "language": settings.DEFAULT_LANGUAGE,
             }
         self.settings = {
             "data_dir": app_settings.get("data_dir", str(db.DATA_DIR)),
-            "default_audio_action": app_settings.get(
-                "default_audio_action", settings.DEFAULT_AUDIO_ACTION
+            "default_media_action": app_settings.get(
+                "default_media_action", settings.DEFAULT_MEDIA_ACTION
             ),
             "language": app_settings.get("language", settings.DEFAULT_LANGUAGE),
         }
@@ -300,6 +273,17 @@ class VoiceDiaryApp(tk.Tk):
             font=(FONT_FAMILY, 9),
             padding=(8, 6),
         )
+        configure_button(
+            "Play.TButton",
+            background=ACCENT,
+            foreground="#FFFFFF",
+            border=ACCENT,
+            active=ACCENT_HOVER,
+            pressed=ACCENT_PRESSED,
+            font=(FONT_FAMILY, 10),
+            padding=(18, 8),
+            focus="#FFFFFF",
+        )
 
         style.configure(
             "Audio.TRadiobutton",
@@ -355,6 +339,60 @@ class VoiceDiaryApp(tk.Tk):
         style.map(
             "Vertical.TScrollbar",
             background=[("pressed", ACCENT_PRESSED), ("active", ACCENT)],
+        )
+
+        style.configure(
+            "TEntry",
+            fieldbackground=CARD,
+            foreground=INK,
+            bordercolor=BORDER_STRONG,
+            lightcolor=CARD,
+            darkcolor=BORDER_STRONG,
+            padding=(8, 6),
+        )
+        style.map(
+            "TEntry",
+            fieldbackground=[("disabled", "#EFE8DE")],
+            foreground=[("disabled", MUTED)],
+            bordercolor=[("focus", ACCENT)],
+            lightcolor=[("focus", ACCENT)],
+            darkcolor=[("focus", ACCENT)],
+        )
+
+        style.configure(
+            "TCombobox",
+            fieldbackground=CARD,
+            background=CARD,
+            foreground=INK,
+            arrowcolor=ACCENT,
+            bordercolor=BORDER_STRONG,
+            lightcolor=CARD,
+            darkcolor=BORDER_STRONG,
+            selectbackground=ACCENT_SOFT,
+            selectforeground=INK,
+            padding=(8, 6),
+        )
+        style.map(
+            "TCombobox",
+            fieldbackground=[("readonly", CARD), ("disabled", "#EFE8DE")],
+            foreground=[("readonly", INK), ("disabled", MUTED)],
+            selectbackground=[("readonly", ACCENT_SOFT)],
+            selectforeground=[("readonly", INK)],
+            arrowcolor=[("disabled", MUTED)],
+        )
+
+        style.configure(
+            "Playback.Horizontal.TScale",
+            background=ACCENT,
+            troughcolor=BORDER,
+            bordercolor=BORDER,
+            lightcolor=ACCENT,
+            darkcolor=ACCENT,
+            sliderlength=18,
+        )
+        style.map(
+            "Playback.Horizontal.TScale",
+            background=[("active", ACCENT_HOVER)],
         )
 
     def _finish_transition(self) -> None:
@@ -428,8 +466,17 @@ class VoiceDiaryApp(tk.Tk):
     def show_write_page(self) -> None:
         self._switch_to(WritePage(self.container, self))
 
-    def show_view_page(self) -> None:
-        self._switch_to(ViewPage(self.container, self))
+    def show_view_page(self, selected_date: str | None = None) -> None:
+        initial_date = None
+        if selected_date:
+            try:
+                initial_date = datetime.strptime(selected_date, "%Y-%m-%d").date()
+            except ValueError:
+                initial_date = None
+        self._switch_to(ViewPage(self.container, self, initial_date=initial_date))
+
+    def show_search_page(self) -> None:
+        self._switch_to(SearchPage(self.container, self))
 
     def show_settings_page(self) -> None:
         self._switch_to(SettingsPage(self.container, self))
@@ -581,7 +628,7 @@ class VoiceDiaryApp(tk.Tk):
 class HomePage(ttk.Frame):
     """首页：显示标题和三个入口按钮。"""
 
-    def __init__(self, parent: tk.Misc, app: VoiceDiaryApp) -> None:
+    def __init__(self, parent: tk.Misc, app: MultiDiaryApp) -> None:
         super().__init__(parent, padding=(32, 32))
         self.app = app
 
@@ -617,6 +664,13 @@ class HomePage(ttk.Frame):
 
         ttk.Button(
             center,
+            text=self.app.tr("btn_search"),
+            style="GhostBig.TButton",
+            command=self.app.show_search_page,
+        ).pack(fill="x", pady=(0, 8))
+
+        ttk.Button(
+            center,
             text=self.app.tr("btn_settings"),
             style="GhostBig.TButton",
             command=self.app.show_settings_page,
@@ -624,17 +678,16 @@ class HomePage(ttk.Frame):
 
 
 class WritePage(ttk.Frame):
-    """存日记页：选择日期和音频，填写文字并保存。"""
+    """存日记页：选择日期和媒体文件，填写文字并保存。"""
 
-    def __init__(self, parent: tk.Misc, app: VoiceDiaryApp) -> None:
+    def __init__(self, parent: tk.Misc, app: MultiDiaryApp) -> None:
         super().__init__(parent, padding=(36, 26))
         self.app = app
-        self.audio_source: Path | None = None
-        self.audio_name = tk.StringVar(master=self, value=self.app.tr("audio_none"))
-        self.audio_action = tk.StringVar(
+        self.media_sources: list[Path] = []
+        self.media_action = tk.StringVar(
             master=self,
             value=self.app.settings.get(
-                "default_audio_action", settings.DEFAULT_AUDIO_ACTION
+                "default_media_action", settings.DEFAULT_MEDIA_ACTION
             ),
         )
 
@@ -684,53 +737,75 @@ class WritePage(ttk.Frame):
             style="Hint.TLabel",
         ).pack(side="left", padx=(12, 0))
 
-        # 音频
-        ttk.Label(form, text=self.app.tr("label_audio"), style="Field.TLabel").grid(
+        # 媒体文件
+        ttk.Label(form, text=self.app.tr("label_media"), style="Field.TLabel").grid(
             row=1, column=0, sticky="w", padx=(0, 16), pady=(6, 10)
         )
-        audio_row = ttk.Frame(form)
-        audio_row.grid(row=1, column=1, sticky="ew", pady=(6, 10))
-        audio_row.columnconfigure(0, weight=1)
+        media_row = ttk.Frame(form)
+        media_row.grid(row=1, column=1, sticky="ew", pady=(6, 10))
+        media_row.columnconfigure(0, weight=1)
 
-        ttk.Label(
-            audio_row,
-            textvariable=self.audio_name,
-            style="Value.TLabel",
-        ).grid(row=0, column=0, sticky="w")
+        self.media_listbox = tk.Listbox(
+            media_row,
+            height=3,
+            width=50,
+            bg=CARD,
+            fg=INK,
+            font=FONT_BODY,
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=1,
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT,
+            selectbackground=ACCENT_SOFT,
+            selectforeground=INK,
+            activestyle="none",
+            exportselection=False,
+        )
+        self.media_listbox.grid(row=0, column=0, sticky="ew")
+        self.media_scrollbar = ttk.Scrollbar(
+            media_row, orient="vertical", command=self.media_listbox.yview
+        )
+        self.media_scrollbar.grid(row=0, column=1, sticky="ns")
+        self.media_listbox.configure(yscrollcommand=self.media_scrollbar.set)
+
+        media_buttons = ttk.Frame(media_row)
+        media_buttons.grid(row=0, column=2, sticky="n", padx=(10, 0))
         ttk.Button(
-            audio_row,
-            text=self.app.tr("btn_choose_audio"),
+            media_buttons,
+            text=self.app.tr("btn_choose_media"),
             style="Small.TButton",
-            command=self._choose_audio,
-        ).grid(row=0, column=1, padx=(10, 0))
+            command=self._choose_media,
+        ).pack(fill="x")
         ttk.Button(
-            audio_row,
-            text=self.app.tr("btn_clear_audio"),
+            media_buttons,
+            text=self.app.tr("btn_clear_media"),
             style="Ghost.TButton",
-            command=self._clear_audio,
-        ).grid(row=0, column=2, padx=(6, 0))
+            command=self._clear_media,
+        ).pack(fill="x", pady=(6, 0))
 
-        action_row = ttk.Frame(audio_row)
-        action_row.grid(row=1, column=0, columnspan=3, sticky="w", pady=(10, 0))
+        action_row = ttk.Frame(media_row)
+        action_row.grid(row=1, column=0, columnspan=3, sticky="w", pady=(8, 0))
         ttk.Label(
             action_row,
-            text=self.app.tr("label_audio_action"),
+            text=self.app.tr("label_media_action"),
             style="Hint.TLabel",
         ).pack(side="left")
         ttk.Radiobutton(
             action_row,
             text=self.app.tr("radio_copy"),
-            variable=self.audio_action,
+            variable=self.media_action,
             value="copy",
             style="Audio.TRadiobutton",
         ).pack(side="left", padx=(8, 0))
         ttk.Radiobutton(
             action_row,
             text=self.app.tr("radio_move"),
-            variable=self.audio_action,
+            variable=self.media_action,
             value="move",
             style="Audio.TRadiobutton",
         ).pack(side="left", padx=(14, 0))
+        self._refresh_media_listbox()
 
         # 转写文字
         ttk.Label(form, text=self.app.tr("label_transcript"), style="Field.TLabel").grid(
@@ -739,7 +814,7 @@ class WritePage(ttk.Frame):
         self.transcript_text = tk.Text(
             form,
             width=50,
-            height=5,
+            height=4,
             wrap="word",
             font=FONT_TEXT,
             undo=True,
@@ -765,7 +840,7 @@ class WritePage(ttk.Frame):
         self.summary_text = tk.Text(
             form,
             width=50,
-            height=5,
+            height=4,
             wrap="word",
             font=FONT_TEXT,
             undo=True,
@@ -798,23 +873,65 @@ class WritePage(ttk.Frame):
             command=self._save,
         ).pack(side="right")
 
-    def _choose_audio(self) -> None:
-        selected = filedialog.askopenfilename(
+    def _refresh_media_listbox(self) -> None:
+        self.media_listbox.delete(0, tk.END)
+        if not self.media_sources:
+            self.media_listbox.insert(tk.END, self.app.tr("media_none"))
+            self.media_listbox.itemconfigure(0, foreground=MUTED)
+            self.media_scrollbar.grid_remove()
+            return
+        for source in self.media_sources:
+            kind = media_service.detect_kind(source)
+            label = self.app.tr(f"media_kind_{kind}") if kind else "File"
+            self.media_listbox.insert(tk.END, f"{label} · {source.name}")
+        if len(self.media_sources) > 3:
+            self.media_scrollbar.grid()
+        else:
+            self.media_scrollbar.grid_remove()
+
+    def _choose_media(self) -> None:
+        selected = filedialog.askopenfilenames(
             parent=self,
-            title=self.app.tr("dialog_choose_audio_title"),
+            title=self.app.tr("dialog_choose_media_title"),
             filetypes=(
-                (self.app.tr("audio_files_filter"), AUDIO_PATTERNS),
+                (self.app.tr("media_files_filter"), media_service.MEDIA_PATTERNS),
+                (self.app.tr("audio_files_filter"), media_service.AUDIO_PATTERNS),
+                (self.app.tr("image_files_filter"), media_service.IMAGE_PATTERNS),
+                (self.app.tr("video_files_filter"), media_service.VIDEO_PATTERNS),
                 (self.app.tr("all_files_filter"), "*.*"),
             ),
         )
         if not selected:
             return
-        self.audio_source = Path(selected)
-        self.audio_name.set(self.audio_source.name)
+        existing = {path.resolve() for path in self.media_sources}
+        skipped = []
+        for item in selected:
+            path = Path(item)
+            kind = media_service.detect_kind(path)
+            if kind is None:
+                skipped.append(path.name)
+                continue
+            try:
+                key = path.resolve()
+            except OSError:
+                key = path
+            if key in existing:
+                continue
+            self.media_sources.append(path)
+            existing.add(key)
+        self._refresh_media_listbox()
+        if skipped:
+            self.app.show_toast(
+                self.app.tr(
+                    "warn_unsupported_media",
+                    names=", ".join(skipped),
+                ),
+                kind="warning",
+            )
 
-    def _clear_audio(self) -> None:
-        self.audio_source = None
-        self.audio_name.set(self.app.tr("audio_none"))
+    def _clear_media(self) -> None:
+        self.media_sources = []
+        self._refresh_media_listbox()
 
     def _save(self) -> None:
         # 读取输入框里的文本，避免输入了未来日期却悄悄使用日历里选中的日期。
@@ -846,31 +963,30 @@ class WritePage(ttk.Frame):
         transcript = self.transcript_text.get("1.0", "end-1c").strip()
         summary = self.summary_text.get("1.0", "end-1c").strip()
 
-        if self.audio_source is None and not transcript and not summary:
+        if not self.media_sources and not transcript and not summary:
             self.app.show_toast(
                 self.app.tr("warn_empty_content"),
                 kind="warning",
             )
             return
 
-        original_audio = self.audio_source
-        move_original = (
-            original_audio is not None
-            and self.audio_action.get() == "move"
-        )
-        copied_audio_path: str | None = None
+        move_original = bool(self.media_sources) and self.media_action.get() == "move"
+        imported_paths: list[Path] = []
+        media_items: list[dict] = []
         try:
-            if original_audio is not None:
-                copied_audio_path = copy_audio_to_data(
-                    original_audio, date_text
-                )
-            db.add_entry(date_text, copied_audio_path, transcript, summary)
+            for source in self.media_sources:
+                kind = media_service.detect_kind(source)
+                if kind is None:
+                    raise ValueError(source.name)
+                item = media_service.store_media(source, date_text, kind)
+                media_items.append(item)
+                imported_paths.append(db.DATA_DIR / item["path"])
+            db.add_entry(date_text, transcript, summary, media_items)
         except (OSError, sqlite3.Error, ValueError) as exc:
-            # 音频已经复制但数据库写入失败时，删除这次复制的文件。
-            # 此时原始音频还没有被删除，所以“移动”失败也不会丢失文件。
-            if copied_audio_path is not None:
+            # 已经复制但数据库还没写入成功时，清理这次复制的文件。
+            for imported in imported_paths:
                 try:
-                    (db.DATA_DIR / copied_audio_path).unlink(missing_ok=True)
+                    imported.unlink(missing_ok=True)
                 except OSError:
                     pass
             self.app.show_toast(
@@ -879,17 +995,21 @@ class WritePage(ttk.Frame):
             )
             return
 
-        if move_original and original_audio is not None:
+        if move_original:
             # 先复制并写入数据库，成功后才删除原文件。
-            # 这样中途失败时，原音频仍然保留。
-            try:
-                original_audio.unlink()
-            except OSError as exc:
+            failed: tuple[Path, OSError] | None = None
+            for source in self.media_sources:
+                try:
+                    source.unlink()
+                except OSError as exc:
+                    if failed is None:
+                        failed = (source, exc)
+            if failed is not None:
                 self.app.show_toast(
                     self.app.tr(
                         "warn_original_not_deleted",
-                        error=exc,
-                        path=original_audio,
+                        error=failed[1],
+                        path=failed[0],
                     ),
                     kind="warning",
                 )
@@ -908,8 +1028,8 @@ class WritePage(ttk.Frame):
 
     def _clear_form(self) -> None:
         """保存成功后清空内容，但保留当前日期，方便同一天继续写。"""
-        self.audio_source = None
-        self.audio_name.set(self.app.tr("audio_none"))
+        self.media_sources = []
+        self._refresh_media_listbox()
         self.transcript_text.delete("1.0", "end")
         self.summary_text.delete("1.0", "end")
         self.transcript_text.focus_set()
@@ -918,10 +1038,24 @@ class WritePage(ttk.Frame):
 class ViewPage(ttk.Frame):
     """查日记页：选择日期，显示当天全部日记。"""
 
-    def __init__(self, parent: tk.Misc, app: VoiceDiaryApp) -> None:
+    def __init__(
+        self,
+        parent: tk.Misc,
+        app: MultiDiaryApp,
+        initial_date: date | None = None,
+    ) -> None:
         super().__init__(parent, padding=(36, 26))
         self.app = app
-        self.selected_date = date.today()
+        self.selected_date = initial_date or date.today()
+        self.audio_engine: AudioPlayer | None = None
+        self.audio_choices: list[dict] = []
+        self._audio_choice_var = tk.StringVar(master=self, value="")
+        self._loaded_audio_key: str | None = None
+        self._poll_id: str | None = None
+        self._updating_scale = False
+        self._playback_speed = 1.0
+        self._thumb_images = []
+        self._media_links: dict[str, tuple[str, Path]] = {}
 
         self._build()
         self._show_date(self.selected_date)
@@ -935,10 +1069,17 @@ class ViewPage(ttk.Frame):
             style="Home.TButton",
             command=self.app.show_home,
         ).pack(side="left")
+        ttk.Button(
+            header,
+            text=self.app.tr("btn_search"),
+            style="Small.TButton",
+            command=self.app.show_search_page,
+        ).pack(side="right")
 
-        ttk.Label(self, text=self.app.tr("view_title"), style="PageTitle.TLabel").pack(
-            anchor="w", pady=(12, 18)
+        self.title_label = ttk.Label(
+            self, text=self.app.tr("view_title"), style="PageTitle.TLabel"
         )
+        self.title_label.pack(anchor="w", pady=(12, 18))
 
         top = ttk.Frame(self)
         top.pack(fill="x", pady=(0, 18))
@@ -986,15 +1127,20 @@ class ViewPage(ttk.Frame):
             wraplength=370,
         ).pack(anchor="w")
 
-        list_frame = ttk.Frame(self)
-        list_frame.pack(fill="both", expand=True)
+        bottom = ttk.Frame(self)
+        bottom.pack(fill="both", expand=True)
+        bottom.columnconfigure(0, weight=1)
+        bottom.rowconfigure(0, weight=1)
+
+        list_frame = ttk.Frame(bottom)
+        list_frame.grid(row=0, column=0, sticky="nsew")
         list_frame.columnconfigure(0, weight=1)
         list_frame.rowconfigure(0, weight=1)
 
         self.entries_text = tk.Text(
             list_frame,
             width=50,
-            height=10,
+            height=7,
             wrap="word",
             font=FONT_BODY,
             relief="flat",
@@ -1056,6 +1202,328 @@ class ViewPage(ttk.Frame):
             justify="center",
             spacing1=48,
         )
+        self.entries_text.tag_configure(
+            "link",
+            foreground=ACCENT,
+            font=FONT_BODY_BOLD,
+            underline=True,
+        )
+        self.entries_text.bind("<Button-1>", self._on_media_link_click)
+
+        self._build_player(bottom)
+
+    def _build_player(self, parent: tk.Misc) -> None:
+        self.player_frame = ttk.Frame(parent)
+        self.player_frame.grid(row=1, column=0, sticky="ew", pady=(12, 0))
+        self.player_frame.columnconfigure(0, weight=1)
+
+        top_row = ttk.Frame(self.player_frame)
+        top_row.grid(row=0, column=0, sticky="ew")
+        top_row.columnconfigure(1, weight=1)
+        ttk.Label(
+            top_row,
+            text=self.app.tr("player_title"),
+            style="Field.TLabel",
+        ).grid(row=0, column=0, sticky="w")
+        self.audio_choice = ttk.Combobox(
+            top_row,
+            textvariable=self._audio_choice_var,
+            state="readonly",
+            width=30,
+            font=FONT_BODY,
+        )
+        self.audio_choice.grid(row=0, column=1, sticky="ew", padx=(12, 0))
+        self.audio_choice.bind(
+            "<<ComboboxSelected>>", self._on_audio_choice_changed
+        )
+
+        controls = ttk.Frame(self.player_frame)
+        controls.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        controls.columnconfigure(1, weight=1)
+
+        self.play_button = ttk.Button(
+            controls,
+            text=self.app.tr("btn_play"),
+            style="Play.TButton",
+            command=self._toggle_playback,
+            width=8,
+        )
+        self.play_button.grid(row=0, column=0, sticky="w")
+
+        self.progress_scale = ttk.Scale(
+            controls,
+            from_=0,
+            to=1,
+            orient="horizontal",
+            style="Playback.Horizontal.TScale",
+            command=self._on_scale_changed,
+        )
+        self.progress_scale.grid(row=0, column=1, sticky="ew", padx=(16, 0))
+        self.progress_scale.state(["disabled"])
+
+        self.time_label = ttk.Label(
+            controls,
+            text="00:00 / 00:00",
+            style="Hint.TLabel",
+        )
+        self.time_label.grid(row=0, column=2, sticky="e", padx=(14, 0))
+
+        self.speed_button = ttk.Button(
+            controls,
+            text=self._speed_label(),
+            style="Small.TButton",
+            command=self._cycle_speed,
+            width=5,
+        )
+        self.speed_button.grid(row=0, column=3, sticky="e", padx=(12, 0))
+
+        self.player_frame.grid_remove()
+
+    def _speed_label(self) -> str:
+        if abs(self._playback_speed - round(self._playback_speed)) < 1e-9:
+            return f"{self._playback_speed:.1f}×"
+        return f"{self._playback_speed:g}×"
+
+    def _format_duration(self, seconds: float) -> str:
+        total = max(0, int(seconds or 0))
+        hours, remainder = divmod(total, 3600)
+        minutes, secs = divmod(remainder, 60)
+        if hours:
+            return f"{hours}:{minutes:02d}:{secs:02d}"
+        return f"{minutes:02d}:{secs:02d}"
+
+    def _update_time_label(self, current: float, total: float) -> None:
+        self.time_label.configure(
+            text=f"{self._format_duration(current)} / {self._format_duration(total)}"
+        )
+
+    def _set_scale_value(self, value: float) -> None:
+        self._updating_scale = True
+        try:
+            self.progress_scale.set(value)
+        finally:
+            self._updating_scale = False
+
+    def _configure_progress(self, duration: float) -> None:
+        duration = max(0.0, float(duration))
+        self.progress_scale.configure(from_=0, to=max(duration, 0.01))
+        self.progress_scale.state(["!disabled"])
+        self._set_scale_value(0)
+        self._update_time_label(0, duration)
+
+    def _disable_progress(self) -> None:
+        self.progress_scale.state(["disabled"])
+        self.progress_scale.configure(from_=0, to=1)
+        self._set_scale_value(0)
+        self.time_label.configure(text="00:00 / 00:00")
+
+    def _current_audio_choice(self) -> dict | None:
+        label = self._audio_choice_var.get()
+        for choice in self.audio_choices:
+            if choice["label"] == label:
+                return choice
+        return None
+
+    def _reset_player(self, clear_choices: bool = True) -> None:
+        self._stop_polling()
+        if self.audio_engine is not None:
+            try:
+                self.audio_engine.unload()
+            except Exception:
+                pass
+        self._loaded_audio_key = None
+        self.play_button.state(["!disabled"])
+        self.play_button.configure(text=self.app.tr("btn_play"))
+        self._disable_progress()
+        if clear_choices:
+            self.audio_choices = []
+            self._audio_choice_var.set("")
+            self.audio_choice.configure(values=())
+            self.player_frame.grid_remove()
+
+    def _update_audio_choices(self, rows: list[dict]) -> None:
+        self._reset_player()
+        choices = []
+        for index, row in enumerate(rows, start=1):
+            for media in row.get("media") or []:
+                if media.get("kind") != "audio":
+                    continue
+                relative = (media.get("path") or "").strip()
+                if not relative:
+                    continue
+                path = db.DATA_DIR / relative
+                if not path.is_file():
+                    continue
+                try:
+                    key = str(path.resolve())
+                except OSError:
+                    key = str(path)
+                choices.append(
+                    {
+                        "key": key,
+                        "path": path,
+                        "label": self.app.tr(
+                            "entry_audio_option",
+                            index=index,
+                            name=media.get("original_name") or path.name,
+                        ),
+                    }
+                )
+
+        self.audio_choices = choices
+        if not choices:
+            self.audio_choice.configure(values=())
+            self._audio_choice_var.set("")
+            self.player_frame.grid_remove()
+            return
+
+        labels = [choice["label"] for choice in choices]
+        self.audio_choice.configure(values=labels)
+        self._audio_choice_var.set(labels[0])
+        self.player_frame.grid()
+
+    def _on_audio_choice_changed(self, event: tk.Event | None = None) -> None:
+        self._reset_player(clear_choices=False)
+
+    def _on_scale_changed(self, value: str) -> None:
+        if self._updating_scale or self.audio_engine is None:
+            return
+        if self._loaded_audio_key is None or not self.audio_engine.has_audio:
+            return
+        try:
+            seconds = float(value)
+        except (TypeError, ValueError):
+            return
+        self.audio_engine.seek(seconds)
+        self._update_time_label(seconds, self.audio_engine.duration)
+        if self.audio_engine.playing and self._poll_id is None:
+            self._poll_id = self.after(80, self._poll_playback)
+
+    def _start_polling(self) -> None:
+        self._stop_polling()
+        self._poll_id = self.after(80, self._poll_playback)
+
+    def _stop_polling(self) -> None:
+        if self._poll_id is not None:
+            try:
+                self.after_cancel(self._poll_id)
+            except tk.TclError:
+                pass
+            self._poll_id = None
+
+    def _get_engine(self) -> AudioPlayer | None:
+        if self.audio_engine is None:
+            try:
+                self.audio_engine = AudioPlayer()
+                self.audio_engine.set_speed(self._playback_speed)
+            except Exception as exc:
+                self.app.show_toast(
+                    self.app.tr("error_audio_playback", error=exc),
+                    kind="error",
+                )
+                return None
+        return self.audio_engine
+
+    def _toggle_playback(self) -> None:
+        choice = self._current_audio_choice()
+        if choice is None:
+            return
+        engine = self._get_engine()
+        if engine is None:
+            return
+
+        if self._loaded_audio_key != choice["key"]:
+            self._stop_polling()
+            self.play_button.state(["disabled"])
+            self.play_button.configure(text=self.app.tr("btn_loading"))
+            self.update_idletasks()
+            try:
+                engine.load(choice["path"])
+                engine.set_speed(self._playback_speed)
+            except Exception as exc:
+                self._loaded_audio_key = None
+                self.play_button.state(["!disabled"])
+                self.play_button.configure(text=self.app.tr("btn_play"))
+                self._disable_progress()
+                self.app.show_toast(
+                    self.app.tr("error_audio_playback", error=exc),
+                    kind="error",
+                )
+                return
+            self._loaded_audio_key = choice["key"]
+            self._configure_progress(engine.duration)
+            self.play_button.state(["!disabled"])
+
+        try:
+            if engine.playing:
+                engine.pause()
+                self._stop_polling()
+                self.play_button.configure(text=self.app.tr("btn_play"))
+            else:
+                engine.play()
+                self.play_button.configure(text=self.app.tr("btn_pause"))
+                self._start_polling()
+        except Exception as exc:
+            self.play_button.configure(text=self.app.tr("btn_play"))
+            self._stop_polling()
+            self.app.show_toast(
+                self.app.tr("error_audio_playback", error=exc),
+                kind="error",
+            )
+
+    def _cycle_speed(self) -> None:
+        speeds = (1.0, 1.25, 1.5, 2.0)
+        if self._playback_speed in speeds:
+            next_index = (speeds.index(self._playback_speed) + 1) % len(speeds)
+        else:
+            next_index = 0
+        self._playback_speed = speeds[next_index]
+        self.speed_button.configure(text=self._speed_label())
+        if self.audio_engine is None or self._loaded_audio_key is None:
+            return
+        try:
+            self.audio_engine.set_speed(self._playback_speed)
+        except Exception as exc:
+            self.app.show_toast(
+                self.app.tr("error_audio_playback", error=exc),
+                kind="error",
+            )
+            return
+        position = self.audio_engine.position
+        self._set_scale_value(position)
+        self._update_time_label(position, self.audio_engine.duration)
+
+    def _poll_playback(self) -> None:
+        self._poll_id = None
+        engine = self.audio_engine
+        if engine is None or self._loaded_audio_key is None:
+            return
+        try:
+            position = engine.position
+            duration = engine.duration
+            playing = engine.playing
+            finished = engine.finished
+        except Exception:
+            return
+        self._set_scale_value(position)
+        self._update_time_label(position, duration)
+        if playing:
+            self._poll_id = self.after(80, self._poll_playback)
+        else:
+            self.play_button.configure(text=self.app.tr("btn_play"))
+            if finished:
+                self._set_scale_value(duration)
+                self._update_time_label(duration, duration)
+
+    def destroy(self) -> None:
+        self._stop_polling()
+        if self.audio_engine is not None:
+            try:
+                self.audio_engine.close()
+            except Exception:
+                pass
+            self.audio_engine = None
+        super().destroy()
 
     def _on_calendar_selected(self, event: tk.Event) -> None:
         try:
@@ -1067,6 +1535,7 @@ class ViewPage(ttk.Frame):
     def _show_date(self, selected_date: date) -> None:
         self.selected_date = selected_date
         date_text = selected_date.isoformat()
+        self._reset_player()
 
         try:
             rows = db.get_entries_by_date(date_text)
@@ -1087,6 +1556,7 @@ class ViewPage(ttk.Frame):
             text=self.app.tr("view_count", date=date_text, count=len(rows))
         )
         self._render_entries(rows)
+        self._update_audio_choices(rows)
 
     def _render_entries(
         self,
@@ -1095,6 +1565,8 @@ class ViewPage(ttk.Frame):
     ) -> None:
         self.entries_text.configure(state="normal")
         self.entries_text.delete("1.0", "end")
+        self._thumb_images = []
+        self._media_links = {}
 
         if not rows:
             self.entries_text.insert(
@@ -1122,17 +1594,16 @@ class ViewPage(ttk.Frame):
                     "meta",
                 )
 
-                self.entries_text.insert(
-                    "end", self.app.tr("field_audio"), "field"
-                )
-                if row["audio_path"]:
+                media_items = row.get("media") or []
+                if not media_items:
                     self.entries_text.insert(
-                        "end", f"{row['audio_path']}\n", "body"
+                        "end", self.app.tr("field_media"), "field"
                     )
-                else:
                     self.entries_text.insert(
-                        "end", self.app.tr("value_no_audio"), "muted"
+                        "end", self.app.tr("value_no_media"), "muted"
                     )
+                for media in media_items:
+                    self._render_media(media)
 
                 self.entries_text.insert(
                     "end", self.app.tr("field_transcript"), "field"
@@ -1161,20 +1632,364 @@ class ViewPage(ttk.Frame):
         self.entries_text.configure(state="disabled")
         self.entries_text.yview_moveto(0.0)
 
+    def _render_media(self, media: dict) -> None:
+        kind = media.get("kind") or ""
+        relative = media.get("path") or ""
+        path = db.DATA_DIR / relative
+        exists = bool(relative) and path.is_file()
+        name = media.get("original_name") or Path(relative).name
+        field_key = {
+            "audio": "field_audio",
+            "image": "field_image",
+            "video": "field_video",
+        }.get(kind, "field_media")
+        self.entries_text.insert("end", self.app.tr(field_key), "field")
+        self.entries_text.insert("end", name, "body")
+        if not exists:
+            self.entries_text.insert(
+                "end", "\n" + self.app.tr("media_missing") + "\n", "muted"
+            )
+            return
+        self.entries_text.insert("end", "\n", "body")
+
+        if kind == "audio":
+            tag = f"media_link_{media.get('id', id(media))}"
+            self._media_links[tag] = ("audio", path)
+            self.entries_text.insert(
+                "end", self.app.tr("media_play") + "\n", ("link", tag)
+            )
+            return
+
+        if kind not in ("image", "video"):
+            return
+
+        thumbnail = media_service.make_thumbnail(path, kind)
+        if thumbnail is not None:
+            photo = ImageTk.PhotoImage(thumbnail)
+            self._thumb_images.append(photo)
+            self.entries_text.image_create("end", image=photo)
+            self.entries_text.insert("end", "\n", "body")
+        else:
+            self.entries_text.insert(
+                "end", self.app.tr("media_preview_unavailable") + "\n", "muted"
+            )
+
+        tag = f"media_link_{media.get('id', id(media))}"
+        self._media_links[tag] = (kind, path)
+        caption = (
+            self.app.tr("media_view_image")
+            if kind == "image"
+            else self.app.tr("media_open_video")
+        )
+        if kind == "video":
+            duration = media_service.video_duration(path)
+            if duration > 0:
+                caption = f"{self._format_duration(duration)} · {caption}"
+        self.entries_text.insert("end", caption + "\n", ("link", tag))
+
+    def _on_media_link_click(self, event: tk.Event) -> None:
+        index = self.entries_text.index(f"@{event.x},{event.y}")
+        for tag in self.entries_text.tag_names(index):
+            if tag in self._media_links:
+                kind, path = self._media_links[tag]
+                self._open_media(kind, path)
+                return
+
+    def _open_media(self, kind: str, path: Path) -> None:
+        if not path.is_file():
+            self.app.show_toast(
+                self.app.tr("warn_media_missing", path=path),
+                kind="warning",
+            )
+            return
+        if kind == "audio":
+            self._play_audio_media(path)
+            return
+        if kind == "image":
+            self._open_image_viewer(path)
+            return
+        try:
+            media_service.open_with_system(path)
+        except OSError as exc:
+            self.app.show_toast(
+                self.app.tr("error_open_media", error=exc),
+                kind="error",
+            )
+
+    def _play_audio_media(self, path: Path) -> None:
+        for choice in self.audio_choices:
+            if choice["path"] == path:
+                label = choice["label"]
+                if self._audio_choice_var.get() != label:
+                    self._audio_choice_var.set(label)
+                    self._reset_player(clear_choices=False)
+                if self.audio_engine is not None and self.audio_engine.playing:
+                    return
+                self._toggle_playback()
+                return
+
+    def _open_image_viewer(self, path: Path) -> None:
+        try:
+            with Image.open(path) as original:
+                image = ImageOps.exif_transpose(original)
+                if image.mode not in ("RGB", "RGBA"):
+                    image = image.convert("RGBA")
+                else:
+                    image = image.copy()
+            max_width = max(480, self.winfo_screenwidth() - 180)
+            max_height = max(360, self.winfo_screenheight() - 180)
+            image.thumbnail((min(1100, max_width), min(760, max_height)), Image.Resampling.LANCZOS)
+        except Exception as exc:
+            self.app.show_toast(
+                self.app.tr("error_view_image", error=exc),
+                kind="error",
+            )
+            return
+
+        viewer = tk.Toplevel(self)
+        viewer.title(f"{self.app.tr('field_image')}{path.name}")
+        viewer.configure(bg=PAPER)
+        frame = ttk.Frame(viewer, padding=14)
+        frame.pack(fill="both", expand=True)
+        photo = ImageTk.PhotoImage(image, master=viewer)
+        image_label = tk.Label(frame, image=photo, bg=PAPER, bd=0)
+        image_label.image = photo
+        image_label.pack(fill="both", expand=True)
+        buttons = ttk.Frame(frame)
+        buttons.pack(fill="x", pady=(10, 0))
+        ttk.Button(
+            buttons,
+            text=self.app.tr("image_viewer_open_external"),
+            style="Small.TButton",
+            command=lambda: self._open_external_image(path),
+        ).pack(side="left")
+        ttk.Button(
+            buttons,
+            text=self.app.tr("btn_close"),
+            style="Ghost.TButton",
+            command=viewer.destroy,
+        ).pack(side="right")
+        viewer.transient(self.winfo_toplevel())
+        viewer.focus_set()
+
+    def _open_external_image(self, path: Path) -> None:
+        try:
+            media_service.open_with_system(path)
+        except OSError as exc:
+            self.app.show_toast(
+                self.app.tr("error_open_media", error=exc),
+                kind="error",
+            )
+
+
+class SearchPage(ttk.Frame):
+    """搜索页：在转写文字和总结中查找关键字。"""
+
+    def __init__(self, parent: tk.Misc, app: MultiDiaryApp) -> None:
+        super().__init__(parent, padding=(36, 26))
+        self.app = app
+        self.query_var = tk.StringVar(master=self, value="")
+        self._result_links: dict[str, str] = {}
+        self._build()
+
+    def _build(self) -> None:
+        header = ttk.Frame(self)
+        header.pack(fill="x")
+        ttk.Button(
+            header,
+            text=self.app.tr("btn_home"),
+            style="Home.TButton",
+            command=self.app.show_home,
+        ).pack(side="left")
+
+        ttk.Label(
+            self, text=self.app.tr("search_title"), style="PageTitle.TLabel"
+        ).pack(anchor="w", pady=(12, 18))
+
+        search_row = ttk.Frame(self)
+        search_row.pack(fill="x")
+        ttk.Label(
+            search_row,
+            text=self.app.tr("search_label"),
+            style="Field.TLabel",
+        ).pack(side="left")
+        self.query_entry = ttk.Entry(
+            search_row,
+            textvariable=self.query_var,
+            font=FONT_TEXT,
+            width=40,
+        )
+        self.query_entry.pack(side="left", fill="x", expand=True, padx=(12, 0))
+        self.query_entry.bind("<Return>", lambda event: self._run_search())
+        ttk.Button(
+            search_row,
+            text=self.app.tr("btn_search_action"),
+            style="Small.TButton",
+            command=self._run_search,
+        ).pack(side="left", padx=(10, 0))
+
+        ttk.Label(
+            self,
+            text=self.app.tr("search_hint"),
+            style="Hint.TLabel",
+            justify="left",
+            wraplength=700,
+        ).pack(anchor="w", pady=(10, 12))
+
+        self.status_label = ttk.Label(self, text="", style="Hint.TLabel")
+        self.status_label.pack(anchor="w", pady=(0, 10))
+
+        list_frame = ttk.Frame(self)
+        list_frame.pack(fill="both", expand=True)
+        list_frame.columnconfigure(0, weight=1)
+        list_frame.rowconfigure(0, weight=1)
+        self.results_text = tk.Text(
+            list_frame,
+            width=50,
+            height=16,
+            wrap="word",
+            font=FONT_BODY,
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=1,
+            highlightbackground=BORDER,
+            highlightcolor=BORDER,
+            bg=CARD,
+            fg=INK,
+            selectbackground=ACCENT_SOFT,
+            selectforeground=INK,
+            padx=22,
+            pady=18,
+            state="disabled",
+            cursor="arrow",
+        )
+        self.results_text.grid(row=0, column=0, sticky="nsew")
+        scrollbar = ttk.Scrollbar(
+            list_frame, orient="vertical", command=self.results_text.yview
+        )
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        self.results_text.configure(yscrollcommand=scrollbar.set)
+
+        self.results_text.tag_configure(
+            "entry_title",
+            font=(FONT_FAMILY, 11, "bold"),
+            foreground=INK,
+            spacing1=2,
+            spacing3=2,
+        )
+        self.results_text.tag_configure("meta", font=FONT_HINT, foreground=MUTED)
+        self.results_text.tag_configure(
+            "field", font=FONT_BODY_BOLD, foreground=ACCENT, spacing1=8
+        )
+        self.results_text.tag_configure("body", font=FONT_BODY, foreground=INK)
+        self.results_text.tag_configure("muted", foreground=MUTED)
+        self.results_text.tag_configure("separator", foreground=BORDER_STRONG)
+        self.results_text.tag_configure(
+            "empty",
+            font=(FONT_FAMILY, 11),
+            foreground=MUTED,
+            justify="center",
+            spacing1=48,
+        )
+        self.results_text.tag_configure(
+            "link", foreground=ACCENT, font=FONT_BODY_BOLD, underline=True
+        )
+        self.results_text.bind("<Button-1>", self._on_result_click)
+        self.query_entry.focus_set()
+
+    def _run_search(self) -> None:
+        keyword = self.query_var.get().strip()
+        if not keyword:
+            self.app.show_toast(
+                self.app.tr("warn_search_empty"),
+                kind="warning",
+            )
+            return
+        try:
+            results = search.search_entries(keyword)
+        except (sqlite3.Error, ValueError) as exc:
+            self.app.show_toast(
+                self.app.tr("search_failed_message", error=exc),
+                kind="error",
+            )
+            return
+        self._render_results(results, keyword)
+
+    def _render_results(self, results: list[dict], keyword: str) -> None:
+        self.results_text.configure(state="normal")
+        self.results_text.delete("1.0", "end")
+        self._result_links = {}
+        if not results:
+            self.status_label.configure(text="")
+            self.results_text.insert(
+                "end",
+                self.app.tr("search_no_results", keyword=keyword),
+                "empty",
+            )
+        else:
+            self.status_label.configure(
+                text=self.app.tr(
+                    "search_results_count", count=len(results), keyword=keyword
+                )
+            )
+            for index, entry in enumerate(results, start=1):
+                if index > 1:
+                    self.results_text.insert("end", "\n" + "─" * 56 + "\n\n", "separator")
+                created_at = (entry.get("created_at") or "").replace("T", " ")
+                date_text = entry.get("date", "")
+                time_text = created_at[11:] if len(created_at) >= 19 else created_at
+                self.results_text.insert(
+                    "end",
+                    f"{date_text}   {time_text}\n",
+                    "entry_title",
+                )
+                matches = entry.get("matches") or []
+                if not matches:
+                    self.results_text.insert(
+                        "end",
+                        self.app.tr("value_empty"),
+                        "muted",
+                    )
+                for match in matches:
+                    self.results_text.insert(
+                        "end",
+                        self.app.tr(match["label_key"]) + "：",
+                        "field",
+                    )
+                    self.results_text.insert(
+                        "end", match["snippet"] + "\n", "body"
+                    )
+                tag = f"search_result_{index}"
+                self._result_links[tag] = entry["date"]
+                self.results_text.insert(
+                    "end",
+                    self.app.tr("search_result_view") + "\n",
+                    ("link", tag),
+                )
+        self.results_text.configure(state="disabled")
+        self.results_text.yview_moveto(0.0)
+
+    def _on_result_click(self, event: tk.Event) -> None:
+        index = self.results_text.index(f"@{event.x},{event.y}")
+        for tag in self.results_text.tag_names(index):
+            if tag in self._result_links:
+                self.app.show_view_page(self._result_links[tag])
+                return
+
 
 class SettingsPage(ttk.Frame):
-    """设置页：文件存储位置、默认音频处理方式、语言。"""
+    """设置页：文件存储位置、默认媒体处理方式、语言。"""
 
-    def __init__(self, parent: tk.Misc, app: VoiceDiaryApp) -> None:
+    def __init__(self, parent: tk.Misc, app: MultiDiaryApp) -> None:
         super().__init__(parent, padding=(36, 26))
         self.app = app
         self.data_dir_var = tk.StringVar(
             master=self, value=self.app.settings["data_dir"]
         )
-        self.audio_action_var = tk.StringVar(
+        self.media_action_var = tk.StringVar(
             master=self,
             value=self.app.settings.get(
-                "default_audio_action", settings.DEFAULT_AUDIO_ACTION
+                "default_media_action", settings.DEFAULT_MEDIA_ACTION
             ),
         )
         self.language_var = tk.StringVar(
@@ -1242,29 +2057,29 @@ class SettingsPage(ttk.Frame):
         )
         self.location_hint.grid(row=2, column=0, sticky="w", pady=(8, 24))
 
-        # 默认音频处理方式
-        self.audio_label = ttk.Label(
+        # 默认文件处理方式
+        self.media_label = ttk.Label(
             form,
-            text=self.app.tr("settings_audio_label"),
+            text=self.app.tr("settings_media_label"),
             style="Field.TLabel",
         )
-        self.audio_label.grid(row=3, column=0, sticky="w")
+        self.media_label.grid(row=3, column=0, sticky="w")
 
-        audio_row = ttk.Frame(form)
-        audio_row.grid(row=4, column=0, sticky="w", pady=(8, 24))
+        media_row = ttk.Frame(form)
+        media_row.grid(row=4, column=0, sticky="w", pady=(8, 24))
         self.copy_radio = ttk.Radiobutton(
-            audio_row,
+            media_row,
             text=self.app.tr("radio_copy"),
-            variable=self.audio_action_var,
+            variable=self.media_action_var,
             value="copy",
             style="Audio.TRadiobutton",
             command=self._on_setting_changed,
         )
         self.copy_radio.pack(side="left")
         self.move_radio = ttk.Radiobutton(
-            audio_row,
+            media_row,
             text=self.app.tr("radio_move"),
-            variable=self.audio_action_var,
+            variable=self.media_action_var,
             value="move",
             style="Audio.TRadiobutton",
             command=self._on_setting_changed,
@@ -1314,7 +2129,7 @@ class SettingsPage(ttk.Frame):
         self.location_label.configure(text=self.app.tr("settings_location_label"))
         self.choose_folder_button.configure(text=self.app.tr("btn_choose_folder"))
         self.location_hint.configure(text=self.app.tr("settings_location_hint"))
-        self.audio_label.configure(text=self.app.tr("settings_audio_label"))
+        self.media_label.configure(text=self.app.tr("settings_media_label"))
         self.copy_radio.configure(text=self.app.tr("radio_copy"))
         self.move_radio.configure(text=self.app.tr("radio_move"))
         self.language_label.configure(text=self.app.tr("settings_language_label"))
@@ -1325,9 +2140,9 @@ class SettingsPage(ttk.Frame):
     def _restore_choice_vars(self) -> None:
         """保存失败时，把控件恢复成当前已经生效的设置值。"""
         self.data_dir_var.set(str(db.DATA_DIR))
-        self.audio_action_var.set(
+        self.media_action_var.set(
             self.app.settings.get(
-                "default_audio_action", settings.DEFAULT_AUDIO_ACTION
+                "default_media_action", settings.DEFAULT_MEDIA_ACTION
             )
         )
         self.language_var.set(
@@ -1351,7 +2166,7 @@ class SettingsPage(ttk.Frame):
 
     def _save_settings(self) -> None:
         new_dir = Path(self.data_dir_var.get()).expanduser().resolve()
-        new_action = self.audio_action_var.get()
+        new_action = self.media_action_var.get()
         new_language = self.language_var.get()
         old_dir = db.DATA_DIR
         old_language = self.app.settings.get(
@@ -1395,7 +2210,7 @@ class SettingsPage(ttk.Frame):
         new_settings.update(
             {
                 "data_dir": str(new_dir),
-                "default_audio_action": new_action,
+                "default_media_action": new_action,
                 "language": new_language,
             }
         )
