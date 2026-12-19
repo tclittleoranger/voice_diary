@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#C4643A"/>
+      <stop offset="1" stop-color="#A54823"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="none"
+        stroke="#FFF8EC" stroke-opacity="0.16" stroke-width="2"/>
+
+  <!-- Book glyph from Lucide "book-open" (ISC License), recolored for MultiDiary. -->
+  <g transform="translate(22 50) scale(6.4)" fill="none" stroke="#FFF8EC"
+     stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 5v16" />
+    <path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z" />
+  </g>
+
+  <!-- Media play badge -->
+  <circle cx="198" cy="194" r="41" fill="#6B2E13" opacity="0.20"/>
+  <circle cx="198" cy="190" r="40" fill="#FFF8EC"/>
+  <path d="M182 170 Q178 167 178 173 L178 207 Q178 213 184 210 L220 193 Q226 190 220 187 Z"
+        fill="#B4532A"/>
+</svg>

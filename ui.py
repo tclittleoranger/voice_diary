@@ -1,6 +1,7 @@
 """图形界面：主窗口、首页、存日记页、查日记页、设置页和页面切换。"""
 
 import sqlite3
+import sys
 import time
 import tkinter as tk
 from datetime import date, datetime
@@ -69,6 +70,15 @@ CALENDAR_COLORS = {
 }
 
 
+def _resource_path(relative_path: str) -> Path:
+    """源码运行时从项目目录读取资源，打包后从 PyInstaller 临时目录读取。"""
+    if getattr(sys, "frozen", False):
+        base_dir = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+    else:
+        base_dir = Path(__file__).resolve().parent
+    return base_dir / relative_path
+
+
 def _is_descendant(widget: tk.Misc | None, ancestor: tk.Misc) -> bool:
     """判断 widget 是否就是 ancestor 或位于 ancestor 内部。"""
     while widget is not None:
@@ -131,6 +141,7 @@ class MultiDiaryApp(tk.Tk):
         self.geometry("1000x700")
         self.minsize(900, 640)
         self.configure(bg=PAPER)
+        self._apply_window_icon()
 
         self._setup_styles()
 
@@ -146,6 +157,26 @@ class MultiDiaryApp(tk.Tk):
 
     def tr(self, key: str, **kwargs) -> str:
         return translate(self.settings["language"], key, **kwargs)
+
+    def _apply_window_icon(self) -> None:
+        png_path = _resource_path("assets/app.png")
+        ico_path = _resource_path("assets/app.ico")
+        if png_path.is_file():
+            try:
+                image = tk.PhotoImage(master=self, file=str(png_path))
+                self.iconphoto(True, image)
+                self._window_icon_image = image
+            except tk.TclError:
+                pass
+        if ico_path.is_file():
+            try:
+                self.iconbitmap(str(ico_path))
+            except tk.TclError:
+                pass
+            try:
+                self.iconbitmap(default=str(ico_path))
+            except tk.TclError:
+                pass
 
     @property
     def calendar_locale(self) -> str:

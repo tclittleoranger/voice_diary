@@ -49,6 +49,14 @@
 - 图片和缩略图：`Pillow`
 - 不依赖 Electron、Web 前端或 Flask/Django
 
+## 应用图标
+
+![MultiDiary icon](assets/app.png)
+
+图标使用暖纸色视觉系统的赤陶色背景，主体是一本打开的书和媒体播放徽章。书本图形来自 [Lucide](https://lucide.dev/) 的 `book-open` 图标（ISC License），经过重新配色和组合；授权说明见 [assets/ICON_LICENSE.txt](assets/ICON_LICENSE.txt)。
+
+窗口标题栏和任务栏使用 `assets/app.ico`，打包后的 exe 也使用同一图标。
+
 ## 项目结构
 
 ```text
@@ -64,6 +72,11 @@ voice_diary/
 ├─ single_instance.py       # Windows 单实例互斥量和窗口激活
 ├─ hooks/
 │  └─ hook-babel.py         # 打包时只保留中文和英文需要的 Babel 数据
+├─ assets/
+│  ├─ app.ico               # Windows 应用图标
+│  ├─ app.png               # 256px 图标预览
+│  ├─ app-icon.svg          # 图标矢量源文件
+│  └─ ICON_LICENSE.txt      # 图标授权说明
 ├─ requirements.txt
 ├─ README.md
 ├─ LICENSE
@@ -209,7 +222,7 @@ python -m pip install pyinstaller
 ### 文件夹版（onedir，推荐）
 
 ```powershell
-python -m PyInstaller --noconfirm --clean --onedir --windowed --name MultiDiary --additional-hooks-dir hooks --collect-all tkcalendar main.py
+python -m PyInstaller --noconfirm --clean --onedir --windowed --name MultiDiary --additional-hooks-dir hooks --collect-all tkcalendar --icon assets/app.ico --add-data "assets/app.ico;assets" --add-data "assets/app.png;assets" main.py
 ```
 
 生成：
@@ -224,7 +237,7 @@ dist\MultiDiary\_internal\...
 ### 单文件版（onefile）
 
 ```powershell
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name MultiDiary --additional-hooks-dir hooks --collect-all tkcalendar main.py
+python -m PyInstaller --noconfirm --clean --onefile --windowed --name MultiDiary --additional-hooks-dir hooks --collect-all tkcalendar --icon assets/app.ico --add-data "assets/app.ico;assets" --add-data "assets/app.png;assets" main.py
 ```
 
 生成：
@@ -318,7 +331,7 @@ python -m pip install -r requirements.txt
 
 ## Python 打包和发布约定
 
-- 可执行文件和 release 附件使用英文名称，例如 `MultiDiary.exe`、`MultiDiary-v1.1.1-windows-onedir.zip`。
-- Release 标题使用英文，例如 `MultiDiary v1.1.1`。
+- 可执行文件和 release 附件使用英文名称，例如 `MultiDiary.exe`、`MultiDiary-v1.1.2-windows-onedir.zip`。
+- Release 标题使用英文，例如 `MultiDiary v1.1.2`。
 - 不要把 `data/`、`settings.json` 或个人媒体文件打进发布压缩包。
 - `.gitignore` 已忽略 `data/`、`settings.json`、`dist/`、`build/` 和 `*.spec`。
