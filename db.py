@@ -50,7 +50,7 @@ def configure_data_dir(data_dir: str | Path) -> None:
 
 
 _ENTRY_TABLE_SQL = """
-CREATE TABLE entries (
+CREATE TABLE IF NOT EXISTS entries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     date TEXT NOT NULL
         CHECK (date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
